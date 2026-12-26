@@ -40,6 +40,7 @@ class App:
         self.package = package.group(1)
         self.component = f"{self.package}/{ACTIVITY}"
         self.nodes = []
+        self.parents = {}
         size = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))
         self.width, self.height = map(int, size[-1])
         print(f"Installing {apk.name} ({self.package})", flush=True)
@@ -63,21 +64,32 @@ class App:
         for attempt in range(3):
             output = adb("shell", "uiautomator", "dump", TREE_PATH, timeout=25)
             if "dumped to" in output.lower():
-                self.nodes = list(ET.fromstring(adb("exec-out", "cat", TREE_PATH)).iter("node"))
+                root = ET.fromstring(adb("exec-out", "cat", TREE_PATH))
+                self.nodes = list(root.iter("node"))
+                self.parents = {child: parent for parent in self.nodes for child in parent}
                 return self.nodes
             self.check_crash()
             if attempt < 2:
                 time.sleep(0.5)
         raise AssertionError(f"Android UI dump failed: {output}")
 
-    def find(self, text, partial=False):
+    def find(self, text, partial=False, interactive=False):
         labels = (text,) if isinstance(text, str) else text
         lowered = tuple(label.casefold() for label in labels)
         for node in self.tree():
             value = node.get("text", "").casefold()
             if any(label in value if partial else label == value for label in lowered):
-                return node
+                if not interactive:
+                    return node
+                for candidate in self.ancestors(node):
+                    if candidate.get("clickable") == "true" or candidate.get("checkable") == "true":
+                        return candidate
         return None
+
+    def ancestors(self, node):
+        while node is not None:
+            yield node
+            node = self.parents.get(node)
 
     def see(self, text, partial=False, attempts=4):
         for _ in range(attempts):
@@ -98,7 +110,7 @@ class App:
 
     def tap(self, text, *, partial=False, scrolls=0, down=False):
         for n in range(scrolls + 1):
-            node = self.find(text, partial=partial)
+            node = self.find(text, partial=partial, interactive=True)
             if node is not None:
                 if node.get("enabled") != "true":
                     raise AssertionError(f"{text!r} is disabled")
@@ -146,7 +158,7 @@ def spoken_lesson(app):
 
     app.tap("Record my voice", scrolls=2)
     app.tap(("Don’t allow", "Don't allow", "Deny"), scrolls=0)
-    app.see("Microphone", partial=True)
+    app.see("Microphone access is off", partial=True)
     app.tap("I tried it · Complete lesson", scrolls=4)
     app.require_app_screen("Lesson complete")
     app.start()
@@ -186,7 +198,9 @@ def grammar_and_navigation(app):
     app.tap("Try the real-world task", scrolls=2)
     app.tap("Optional draft", scrolls=2)
     adb("shell", "input", "text", "The%sshop%sopens%sat%snine.")
-    adb("shell", "input", "keyevent", "4")
+    app.see("The shop opens at nine.")
+    if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+        adb("shell", "input", "keyevent", "4")
     app.tap("I tried it · Complete lesson", scrolls=4)
     app.require_app_screen("Lesson complete")
     app.tap("Back to course")
