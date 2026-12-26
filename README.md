@@ -35,7 +35,7 @@ Install the preview with `adb install -r app/build/outputs/apk/debug/app-debug.a
 
 ## GitHub Releases
 
-The GitHub Actions workflow runs curriculum, security-focused matching tests and Android lint, then publishes two signed APKs and SHA-256 checksums to **Releases** after a push to `main`.
+The GitHub Actions workflow checks the curriculum and matchmaking service, runs Android lint, and installs both signed APKs on Android 8.0 and Android 15 emulators. The Android 15 walkthrough also exercises lessons, saved progress, checkpoints and practice tools. Both emulator jobs must pass before the APKs and SHA-256 checksums are published to **Releases**.
 
 - `LinguaForge-debug.apk` is the debuggable build and uses the existing preview application ID.
 - `LinguaForge-release.apk` uses production signing when configured. Without signing secrets, it is a non-debuggable release candidate with a separate Android package ID and a temporary key. That build is published as a prerelease. Installing a later candidate may require reinstalling.

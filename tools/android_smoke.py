@@ -159,12 +159,34 @@ def spoken_lesson(app):
     app.tap("Record my voice", scrolls=2)
     app.tap(("Don’t allow", "Don't allow", "Deny"), scrolls=0)
     app.see("Microphone access is off", partial=True)
+    record_and_play(app)
     app.tap("I tried it · Complete lesson", scrolls=4)
     app.require_app_screen("Lesson complete")
     app.start()
     app.require_app_screen("Ready to practice?")
     app.see("1 of 15 lessons complete")
     print("Spoken lesson, transcript, answer feedback, microphone denial and saved progress passed", flush=True)
+
+
+def record_and_play(app):
+    adb("shell", "pm", "grant", app.package, "android.permission.RECORD_AUDIO")
+    app.tap("Record my voice", scrolls=2)
+    state = app.see(("Stop and save", "Couldn’t start recording"), partial=True)
+    if state.get("text") != "Stop and save":
+        print("Android handled unavailable emulator microphone input", flush=True)
+        return
+    time.sleep(1)
+    app.tap("Stop and save", scrolls=2)
+    saved = app.see(("Play my recording", "Recording couldn’t be saved"), partial=True)
+    if saved.get("text") != "Play my recording":
+        print("Android handled an emulator recording save failure", flush=True)
+        return
+    app.tap("Play my recording", scrolls=2)
+    app.see(("Playing your recording.", "Recording finished."))
+    app.tap("Delete recording", scrolls=2)
+    app.tap("Delete")
+    app.see("Recording deleted.")
+    print("Microphone grant, saved recording, playback and deletion passed", flush=True)
 
 
 def checkpoint(app):
@@ -256,6 +278,9 @@ def main():
         raise RuntimeError("This smoke test must run on a dedicated Android emulator.")
     print(f"Android API {api}", flush=True)
     adb("shell", "input", "keyevent", "82")
+    if not args.quick:
+        adb("shell", "wm", "size", "1080x2400")
+        adb("shell", "wm", "density", "420")
     adb("logcat", "-b", "crash", "-c")
     for index, apk in enumerate(args.apks):
         app = App(apk)

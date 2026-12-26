@@ -772,7 +772,9 @@ public final class MainActivity extends Activity {
         recordButton.setText(active ? "Stop and save" : saved ? "Replace recording" : "Record my voice");
         playbackButton.setVisibility(!active && saved ? View.VISIBLE : View.GONE);
         deleteRecordingButton.setVisibility(!active && saved ? View.VISIBLE : View.GONE);
-        ui.updateStatus(audioStatus, message, MUTED);
+        if (message != null) {
+            ui.updateStatus(audioStatus, message, MUTED);
+        }
     }
 
     @Override
@@ -1151,7 +1153,7 @@ public final class MainActivity extends Activity {
         super.onStop();
         started = false;
         partnerPractice.pause();
-        audio.finish(false);
+        audio.finish(true);
         audio.silence();
         stopTimerView();
     }
@@ -1161,7 +1163,8 @@ public final class MainActivity extends Activity {
         super.onResume();
         if (curriculum == null || screen == null) return;
         if (screen == Screen.LESSON && lessonStep == 2 && audioStatus != null) {
-            updateRecorder(curriculum.lesson(progress.track(), lessonDay), "");
+            // Permission callbacks can run just before onResume. Keep the message visible.
+            updateRecorder(curriculum.lesson(progress.track(), lessonDay), null);
         }
     }
 
