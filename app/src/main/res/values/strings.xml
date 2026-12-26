@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">LinguaForge</string>
+    <string name="start_timer">Start 2-minute timer</string>
+    <string name="reset_timer">Reset timer</string>
+</resources>

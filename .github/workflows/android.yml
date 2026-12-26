@@ -1,0 +1,114 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LINGUAFORGE_VERSION_CODE: ${{ github.run_number }}
+    outputs:
+      kind: ${{ steps.package.outputs.kind }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Verify curriculum and core logic
+        run: bash tools/check.sh
+      - name: Run Android lint
+        run: bash ./gradlew --no-daemon :app:lintDebug
+      - name: Package and verify APK
+        id: package
+        shell: bash
+        env:
+          LINGUAFORGE_SIGNING_KEY: ${{ (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          LINGUAFORGE_KEYSTORE_PASSWORD: ${{ (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          LINGUAFORGE_KEY_ALIAS: ${{ (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') && secrets.ANDROID_KEY_ALIAS || '' }}
+          LINGUAFORGE_KEY_PASSWORD: ${{ (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if [[ -n "$LINGUAFORGE_SIGNING_KEY" ]]; then
+            for variable in LINGUAFORGE_KEYSTORE_PASSWORD LINGUAFORGE_KEY_ALIAS LINGUAFORGE_KEY_PASSWORD; do
+              if [[ -z "${!variable}" ]]; then
+                echo "::error::Signing key is configured, but $variable is missing."
+                exit 1
+              fi
+            done
+            umask 077
+            export LINGUAFORGE_KEYSTORE_PATH
+            LINGUAFORGE_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/linguaforge-XXXXXX.jks")"
+            trap 'rm -f "$LINGUAFORGE_KEYSTORE_PATH"' EXIT
+            printf '%s' "$LINGUAFORGE_SIGNING_KEY" | base64 --decode > "$LINGUAFORGE_KEYSTORE_PATH"
+            bash ./gradlew --no-daemon :app:assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk dist/LinguaForge.apk
+            echo 'kind=release' >> "$GITHUB_OUTPUT"
+          else
+            bash ./gradlew --no-daemon :app:assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk dist/LinguaForge-preview.apk
+            echo 'kind=preview' >> "$GITHUB_OUTPUT"
+          fi
+          cd dist
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs ./*.apk
+          sha256sum ./*.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linguaforge-apk
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linguaforge-apk
+          path: dist
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_KIND: ${{ needs.build.outputs.kind }}
+        run: |
+          set -euo pipefail
+          short_sha="${GITHUB_SHA:0:7}"
+          tag="android-${GITHUB_RUN_NUMBER}-${short_sha}"
+          title="LinguaForge · build ${GITHUB_RUN_NUMBER}"
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')"
+          release_options=(--latest=false)
+          if [[ "$RELEASE_KIND" == preview ]]; then
+            title="$title (preview)"
+            release_options+=(--prerelease)
+            note='Installable preview APK. Different runs may use different debug keys. Switching preview builds can require reinstalling and may clear preview data.'
+          else
+            if [[ "$tip" == "$GITHUB_SHA" ]]; then release_options=(--latest); fi
+            note='Signed distribution APK. Keep using the same signing key for future updates.'
+          fi
+          printf '%s\n\n%s\n' "$note" "Source commit: $GITHUB_SHA" > release-notes.md
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "$title" --notes-file release-notes.md "${release_options[@]}"
+          fi

@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+def signingPath = System.getenv('LINGUAFORGE_KEYSTORE_PATH')
+def ciVersion = System.getenv('LINGUAFORGE_VERSION_CODE')
+
+android {
+    namespace 'dev.phrasecraft.english'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'dev.phrasecraft.english'
+        minSdk 26
+        targetSdk 35
+        versionCode ciVersion ? Integer.parseInt(ciVersion) : 1
+        versionName ciVersion ? "1.0.${ciVersion}" : '1.0.0'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    signingConfigs {
+        if (signingPath) {
+            distribution {
+                storeFile file(signingPath)
+                storePassword System.getenv('LINGUAFORGE_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('LINGUAFORGE_KEY_ALIAS')
+                keyPassword System.getenv('LINGUAFORGE_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.preview'
+            versionNameSuffix '-preview'
+        }
+        release {
+            if (signingPath) {
+                signingConfig signingConfigs.distribution
+            }
+            minifyEnabled false
+        }
+    }
+}
