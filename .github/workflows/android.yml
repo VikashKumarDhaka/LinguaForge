@@ -2,7 +2,7 @@ name: Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/android-runtime]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -20,10 +20,10 @@ jobs:
     outputs:
       kind: ${{ steps.package.outputs.kind }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
@@ -104,21 +104,65 @@ jobs:
             exit 1
           fi
           sha256sum ./*.apk > SHA256SUMS.txt
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linguaforge-apk
           path: dist/
           if-no-files-found: error
 
+  android-smoke:
+    name: Android runtime (API ${{ matrix.api }})
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 35]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linguaforge-apk
+          path: dist
+      - name: Verify APK checksums
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS.txt
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          cmdline-tools-version: "11076708"
+          packages: "platform-tools build-tools;35.0.0"
+          log-accepted-android-sdk-licenses: "false"
+      - name: Enable hardware acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chown "$(id -u)" /dev/kvm
+      - name: Install and exercise both APKs
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: default
+          disable-linux-hw-accel: "false"
+          enable-hw-keyboard: "true"
+          script: python3 tools/android_smoke.py ${{ matrix.api == 26 && '--quick' || '' }} dist/LinguaForge-debug.apk dist/LinguaForge-release.apk
+
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [build, android-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linguaforge-apk
           path: dist
