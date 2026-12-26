@@ -1,10 +1,11 @@
-name = "linguaforge-matching"
+name = "linguaforge"
 main = "src/worker.mjs"
 compatibility_date = "2026-01-01"
 workers_dev = true
+preview_urls = false
 
-[vars]
-MATCHING_ENABLED = "false"
+# Cloudflare's runtime setting controls the pilot and survives code deployments.
+keep_vars = true
 
 [observability]
 enabled = false

@@ -16,7 +16,10 @@ jobs:
     timeout-minutes: 30
     env:
       LINGUAFORGE_VERSION_CODE: ${{ github.run_number }}
-      LINGUAFORGE_MATCH_URL: ${{ vars.LINGUAFORGE_MATCH_URL }}
+      LINGUAFORGE_MATCH_URL: >-
+        ${{ vars.LINGUAFORGE_MATCH_URL ||
+        (github.repository == 'VikashKumarDhaka/LinguaForge' && github.ref == 'refs/heads/main' &&
+        'https://linguaforge.dhkvksh1.workers.dev') || '' }}
     outputs:
       kind: ${{ steps.package.outputs.kind }}
     steps:

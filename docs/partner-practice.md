@@ -21,7 +21,7 @@ Partner Practice finds one other adult learner for an English conversation. The 
 ## Activate a pilot
 
 1. Set up a Workers account and an 8x8 Jitsi as a Service tenant. Add a JaaS signing key and verify that a bare room link cannot admit guests. Check the applicable terms, quotas and privacy settings.
-2. From `matchmaking/`, run `npx wrangler login` and `npx wrangler deploy` from an authorized terminal. The committed configuration keeps matching off. Set the following secrets with `npx wrangler secret put NAME`. Keep credentials out of Git, workflow variables, APKs and chat.
+2. In Cloudflare Workers & Pages, import the GitHub repository with `main` as the production branch, `matchmaking` as the root directory and `npx wrangler deploy` as the deploy command. The Worker name is `linguaforge`. You can also deploy from an authorized terminal in `matchmaking/` with `npx wrangler login` and `npx wrangler deploy`. In the deployed Worker's **Settings → Variables and Secrets**, add the following runtime secrets. The terminal equivalent is `npx wrangler secret put NAME`. Keep credentials out of Git, workflow variables, APKs and chat.
 
    | Secret | Value |
    | --- | --- |
@@ -31,8 +31,8 @@ Partner Practice finds one other adult learner for an English conversation. The 
    | `NETWORK_KEY` | Independent random secret of at least 32 characters |
    | `MODERATOR_KEY` | Independent random secret of at least 32 characters |
 
-3. Update the deployment configuration to `MATCHING_ENABLED = "true"` after arranging moderation and verifying tenant access controls. Deploy it, then verify `https://YOUR-WORKER/health` returns `{"enabled":true}`. Start with two consenting test learners. Check joining, mutual acceptance, microphone and camera defaults, leave, block, report and moderation. Verify restricted-room access and retention before distributing to strangers.
-4. Set GitHub **Settings → Secrets and variables → Actions → Variables → New repository variable** named `LINGUAFORGE_MATCH_URL` to the HTTPS Worker origin. Start **Android APK → Run workflow** on `main`. The public origin is embedded at build time. APKs without a configured origin show the feature as unavailable. Invite calls remain usable.
+3. After arranging moderation and verifying tenant access controls, add or edit the Worker's `MATCHING_ENABLED` runtime variable in **Settings → Variables and Secrets**. Choose type **Text** and set the value to `true`. Deploy the change and verify `/health` returns `{"enabled":true}`. The Worker starts paused without that value. Code deployments preserve the dashboard setting.
+4. The Android workflow embeds `https://linguaforge.dhkvksh1.workers.dev` in builds from this repository's `main` branch. If the Worker moves, set the GitHub Actions repository variable `LINGUAFORGE_MATCH_URL` to its new HTTPS origin and start **Android APK → Run workflow** on `main`. Install the newly built APK on two Android phones. Check mutual acceptance, microphone and camera defaults, leaving, blocking, reporting and moderation. Verify restricted-room access and retention before distributing to strangers.
 5. For moderation, send a POST to `/v1/admin/reports` with the moderator bearer credential and JSON body `{}`. To review a report, POST `{"report":"REPORT_UUID","action":"dismiss"}` or use `"suspend"` at `/v1/admin/triage`. Use a secret manager or a private terminal variable when authorizing these requests.
 
-To pause a pilot, set `MATCHING_ENABLED = "false"` and deploy again. The matcher stops serving learner requests and room credentials. The moderator API and data expiry remain available.
+To pause a pilot, set the Cloudflare runtime variable `MATCHING_ENABLED` to `false` and deploy the dashboard change. The matcher stops serving learner requests and room credentials. The moderator API and data expiry remain available.
