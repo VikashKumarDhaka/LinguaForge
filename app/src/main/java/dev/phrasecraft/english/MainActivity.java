@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -38,7 +39,7 @@ import dev.phrasecraft.english.Curriculum.Track;
 import static dev.phrasecraft.english.Ui.*;
 
 public final class MainActivity extends Activity {
-    private enum Screen { PLAN, TODAY, COURSE, LESSON, REVIEW, TOGETHER, CHECKPOINT, RESULT, SETTINGS }
+    private enum Screen { PLAN, TODAY, COURSE, LESSON, REVIEW, TOGETHER, MATCH, CHECKPOINT, RESULT, SETTINGS }
 
     private static final int MICROPHONE = 41;
     private static final int LESSONS_PER_SECTION = 15;
@@ -79,6 +80,8 @@ public final class MainActivity extends Activity {
     private CountDownTimer timer;
     private TextView timerText;
     private Button timerAction;
+    private MatchPractice partnerPractice;
+    private boolean started;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -86,6 +89,7 @@ public final class MainActivity extends Activity {
         ui = new Ui(this);
         progress = new ProgressStore(this);
         audio = new PracticeAudio(this);
+        partnerPractice = new MatchPractice(this, ui, BuildConfig.MATCH_ORIGIN, this::openPartnerCall);
         try {
             curriculum = new Curriculum(getAssets());
         } catch (IOException e) {
@@ -192,6 +196,10 @@ public final class MainActivity extends Activity {
             case LESSON -> lesson();
             case REVIEW -> review();
             case TOGETHER -> together();
+            case MATCH -> {
+                partnerPractice.attach(content);
+                if (started) partnerPractice.resume();
+            }
             case CHECKPOINT -> checkpoint();
             case RESULT -> result();
             case SETTINGS -> settings();
@@ -264,6 +272,7 @@ public final class MainActivity extends Activity {
     }
 
     private void open(Screen next) {
+        if (screen == Screen.MATCH && next != Screen.MATCH) partnerPractice.leaveScreen();
         rememberDraft();
         audio.finish(false);
         audio.silence();
@@ -849,9 +858,9 @@ public final class MainActivity extends Activity {
     }
 
     private void together() {
-        title("Practice together", "Invite people you know. Use the discussion guide in a call, a group chat or in person.");
+        title("Practice together", "Find a conversation partner or invite people you know. Use the discussion guide in a call, a group chat or in person.");
         LinearLayout call = ui.card(WHITE);
-        ui.add(call, ui.heading("Calls and live chat", 20, INK), 0);
+        ui.add(call, ui.heading("Invite calls and live chat", 20, INK), 0);
         ui.add(call, ui.text("Open a Jitsi call for two people or a group. Jitsi may ask the host to sign in. Enable its lobby and invite only people you know.",
                 15, MUTED, false), 6);
         String callLink = progress.link("call");
@@ -871,6 +880,12 @@ public final class MainActivity extends Activity {
         }
         ui.add(call, ui.button("Save a Jitsi invite", WHITE, BRAND, () -> linkDialog(true)), 6);
         ui.add(content, call, 15);
+
+        LinearLayout matching = ui.card(GREEN);
+        ui.add(matching, ui.heading("Partner Practice", 20, GREEN_INK), 0);
+        ui.add(matching, ui.text("Find one other learner for a guided English conversation.", 15, GREEN_INK, false), 6);
+        ui.add(matching, ui.button("Find a partner", BRAND, WHITE, () -> open(Screen.MATCH)), 9);
+        ui.add(content, matching, 12);
 
         LinearLayout messages = ui.card(WHITE);
         ui.add(messages, ui.heading("Messages and group discussions", 20, INK), 0);
@@ -967,6 +982,23 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
+    private boolean openPartnerCall(String url) {
+        // Resolve the default browser with a credential-free HTTPS URL.
+        Intent probe = new Intent(Intent.ACTION_VIEW, Uri.parse("https://browser-selection.invalid/"));
+        probe.addCategory(Intent.CATEGORY_BROWSABLE);
+        ResolveInfo browser = getPackageManager().resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY | PackageManager.GET_RESOLVED_FILTER);
+        if (browser == null || browser.activityInfo == null || browser.filter == null || browser.filter.countDataAuthorities() != 0
+                || "android".equals(browser.activityInfo.packageName)) return false;
+        try {
+            Intent call = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(browser.activityInfo.packageName);
+            call.addCategory(Intent.CATEGORY_BROWSABLE);
+            startActivity(call);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            return false;
+        }
+    }
+
     private void share(String text) {
         Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
         try {
@@ -1046,12 +1078,13 @@ public final class MainActivity extends Activity {
                 .show()), 10);
         ui.add(privacy, ui.button("Reset learning data", WHITE, ERROR, () -> new AlertDialog.Builder(this)
                 .setTitle("Reset all LinguaForge data?")
-                .setMessage("This removes both courses’ progress, checkpoint results, saved invites and recordings from this phone.")
+                .setMessage("This removes course progress, saved invites, recordings and local Partner Practice data from this phone.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Reset", (dialog, which) -> {
                     if (!audio.deleteAll()) {
                         notice("Couldn’t reset", "Some recordings could not be deleted. Your learning progress is still available.");
                         return;
                     }
+                    partnerPractice.reset();
                     progress.clear();
                     planTrack = Track.SPOKEN;
                     duration = 15;
@@ -1094,6 +1127,7 @@ public final class MainActivity extends Activity {
             }
             case TODAY -> super.onBackPressed();
             case RESULT -> open(Screen.COURSE);
+            case MATCH -> open(Screen.TOGETHER);
             default -> open(Screen.TODAY);
         }
     }
@@ -1101,6 +1135,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        started = true;
+        if (screen == Screen.MATCH) partnerPractice.resume();
         if (screen == Screen.TOGETHER && timerText != null) refreshTimer();
         if (screen == Screen.TODAY || screen == Screen.REVIEW) {
             render(scroll == null ? 0 : scroll.getScrollY());
@@ -1110,6 +1146,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        started = false;
+        partnerPractice.pause();
         audio.finish(false);
         audio.silence();
         stopTimerView();
@@ -1128,6 +1166,7 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         stopTimerView();
         audio.close();
+        partnerPractice.close();
         super.onDestroy();
     }
 }

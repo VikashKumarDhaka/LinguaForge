@@ -16,6 +16,7 @@ jobs:
     timeout-minutes: 30
     env:
       LINGUAFORGE_VERSION_CODE: ${{ github.run_number }}
+      LINGUAFORGE_MATCH_URL: ${{ vars.LINGUAFORGE_MATCH_URL }}
     outputs:
       kind: ${{ steps.package.outputs.kind }}
     steps:
@@ -35,8 +36,19 @@ jobs:
           log-accepted-android-sdk-licenses: "false"
       - name: Verify curriculum and core logic
         run: bash tools/check.sh
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: matchmaking/package-lock.json
+      - name: Verify matchmaking and audit dependencies
+        working-directory: matchmaking
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm test
       - name: Run Android lint
-        run: bash ./gradlew --no-daemon :app:lintDebug
+        run: bash ./gradlew --no-daemon :app:lintDebug :app:lintRelease
       - name: Package and verify APK
         id: package
         shell: bash
@@ -48,28 +60,49 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          if [[ -n "$LINGUAFORGE_SIGNING_KEY" ]]; then
-            for variable in LINGUAFORGE_KEYSTORE_PASSWORD LINGUAFORGE_KEY_ALIAS LINGUAFORGE_KEY_PASSWORD; do
+          umask 077
+          export LINGUAFORGE_KEYSTORE_PATH
+          LINGUAFORGE_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/linguaforge-XXXXXX.p12")"
+          trap 'rm -f "$LINGUAFORGE_KEYSTORE_PATH"' EXIT
+
+          if [[ -n "$LINGUAFORGE_SIGNING_KEY$LINGUAFORGE_KEYSTORE_PASSWORD$LINGUAFORGE_KEY_ALIAS$LINGUAFORGE_KEY_PASSWORD" ]]; then
+            for variable in LINGUAFORGE_SIGNING_KEY LINGUAFORGE_KEYSTORE_PASSWORD LINGUAFORGE_KEY_ALIAS LINGUAFORGE_KEY_PASSWORD; do
               if [[ -z "${!variable}" ]]; then
-                echo "::error::Signing key is configured, but $variable is missing."
+                echo "::error::Production signing is partially configured. $variable is missing."
                 exit 1
               fi
             done
-            umask 077
-            export LINGUAFORGE_KEYSTORE_PATH
-            LINGUAFORGE_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/linguaforge-XXXXXX.jks")"
-            trap 'rm -f "$LINGUAFORGE_KEYSTORE_PATH"' EXIT
             printf '%s' "$LINGUAFORGE_SIGNING_KEY" | base64 --decode > "$LINGUAFORGE_KEYSTORE_PATH"
-            bash ./gradlew --no-daemon :app:assembleRelease
-            cp app/build/outputs/apk/release/app-release.apk dist/LinguaForge.apk
+            bash ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk dist/LinguaForge-release.apk
             echo 'kind=release' >> "$GITHUB_OUTPUT"
           else
-            bash ./gradlew --no-daemon :app:assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk dist/LinguaForge-preview.apk
+            export LINGUAFORGE_KEY_ALIAS=linguaforge-candidate
+            export LINGUAFORGE_KEYSTORE_PASSWORD
+            LINGUAFORGE_KEYSTORE_PASSWORD="$(openssl rand -hex 24)"
+            export LINGUAFORGE_KEY_PASSWORD="$LINGUAFORGE_KEYSTORE_PASSWORD"
+            rm -f "$LINGUAFORGE_KEYSTORE_PATH"
+            keytool -genkeypair -storetype PKCS12 -keystore "$LINGUAFORGE_KEYSTORE_PATH" \
+              -storepass:env LINGUAFORGE_KEYSTORE_PASSWORD -keypass:env LINGUAFORGE_KEY_PASSWORD \
+              -alias "$LINGUAFORGE_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 365 \
+              -dname 'CN=LinguaForge Release Candidate'
+            bash ./gradlew --no-daemon :app:assembleDebug :app:assembleReleaseCandidate
+            cp app/build/outputs/apk/releaseCandidate/app-releaseCandidate.apk dist/LinguaForge-release.apk
             echo 'kind=preview' >> "$GITHUB_OUTPUT"
           fi
+
+          cp app/build/outputs/apk/debug/app-debug.apk dist/LinguaForge-debug.apk
           cd dist
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs ./*.apk
+          android_tools="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in ./LinguaForge-debug.apk ./LinguaForge-release.apk; do
+            "$android_tools/apksigner" verify --verbose --print-certs "$apk"
+            "$android_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/$(basename "$apk").txt"
+          done
+          grep -qx 'application-debuggable' "$RUNNER_TEMP/LinguaForge-debug.apk.txt"
+          if grep -qx 'application-debuggable' "$RUNNER_TEMP/LinguaForge-release.apk.txt"; then
+            echo "::error::The release APK must not be debuggable."
+            exit 1
+          fi
           sha256sum ./*.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -102,16 +135,23 @@ jobs:
           tip="$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')"
           release_options=(--latest=false)
           if [[ "$RELEASE_KIND" == preview ]]; then
-            title="$title (preview)"
+            title="$title (release candidate)"
             release_options+=(--prerelease)
-            note='Installable preview APK. Different runs may use different debug keys. Switching preview builds can require reinstalling and may clear preview data.'
+            note='Includes a debug APK and a non-debuggable release candidate. The release candidate uses a separate Android package and a temporary signing key. A later candidate can require reinstalling.'
           else
             if [[ "$tip" == "$GITHUB_SHA" ]]; then release_options=(--latest); fi
-            note='Signed distribution APK. Keep using the same signing key for future updates.'
+            note='Includes a debug APK and a production-signed release APK. Use the same distribution signing key for future updates.'
           fi
           printf '%s\n\n%s\n' "$note" "Source commit: $GITHUB_SHA" > release-notes.md
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          if existing="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets)"; then
+            if jq -e '.isDraft' <<< "$existing" >/dev/null; then
+              gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+              gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false "${release_options[@]}"
+            else
+              jq -e '([.assets[].name] | sort) == ["LinguaForge-debug.apk","LinguaForge-release.apk","SHA256SUMS.txt"]' \
+                <<< "$existing" >/dev/null
+              echo "The published APKs and checksum are already available."
+            fi
           else
             gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "$title" --notes-file release-notes.md "${release_options[@]}"

@@ -4,15 +4,29 @@ plugins {
 
 def signingPath = System.getenv('LINGUAFORGE_KEYSTORE_PATH')
 def ciVersion = System.getenv('LINGUAFORGE_VERSION_CODE')
+def matchOrigin = System.getenv('LINGUAFORGE_MATCH_URL')?.trim() ?: ''
+if (matchOrigin) {
+    def origin = URI.create(matchOrigin)
+    if (origin.scheme != 'https' || !origin.host || origin.userInfo != null || origin.port != -1
+            || origin.query != null || origin.fragment != null || !(origin.path in ['', '/'])) {
+        throw new GradleException('LINGUAFORGE_MATCH_URL must be an HTTPS origin without credentials or a path.')
+    }
+    matchOrigin = "https://${origin.host}"
+}
 
 android {
     namespace 'dev.phrasecraft.english'
     compileSdk 35
 
+    buildFeatures {
+        buildConfig true
+    }
+
     defaultConfig {
         applicationId 'dev.phrasecraft.english'
         minSdk 26
         targetSdk 35
+        buildConfigField 'String', 'MATCH_ORIGIN', '"' + matchOrigin + '"'
         versionCode ciVersion ? Integer.parseInt(ciVersion) : 1
         versionName ciVersion ? "1.0.${ciVersion}" : '1.0.0'
     }
@@ -43,6 +57,12 @@ android {
                 signingConfig signingConfigs.distribution
             }
             minifyEnabled false
+        }
+        releaseCandidate {
+            initWith release
+            applicationIdSuffix '.candidate'
+            versionNameSuffix '-candidate'
+            matchingFallbacks = ['release']
         }
     }
 }

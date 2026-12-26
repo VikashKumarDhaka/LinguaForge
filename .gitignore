@@ -5,3 +5,12 @@ local.properties
 *.iml
 *.jks
 *.keystore
+
+node_modules/
+.wrangler/
+.dev.vars*
+*.p12
+*.pfx
+*.pem
+*.key
+/matchmaking/.env*

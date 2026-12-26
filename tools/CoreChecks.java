@@ -31,7 +31,21 @@ public final class CoreChecks {
         }
         require(PeerPractice.normalize("https://matrix.to/#/@example:matrix.org", false).isEmpty(),
                 "Matrix rooms only");
-        System.out.println("Core checks passed for review scheduling and peer invites.");
+        String matchId = "00000000-0000-4000-8000-000000000000";
+        String callPath = "/vpaas-magic-cookie-0123456789abcdef0123456789abcdef/linguaforge-" + matchId;
+        String signedCall = "https://8x8.vc" + callPath + "?jwt=header.body.signature";
+        String resolved = MatchLinks.call(signedCall, matchId);
+        require(resolved.startsWith(signedCall + "#") && resolved.contains("startWithAudioMuted=true")
+                && resolved.contains("startWithVideoMuted=true"), "Scoped browser call defaults");
+        for (String input : new String[]{signedCall.replace("8x8.vc", "8x8.vc.example.org"),
+                signedCall.replace("https:", "http:"), signedCall + "&redirect=example.org",
+                signedCall + "#option=true", "https://8x8.vc" + callPath,
+                signedCall.replace("8x8.vc", "8x8.vc:9443")}) {
+            require(MatchLinks.call(input, matchId).isEmpty(), "Match calls require the expected provider and token shape");
+        }
+        require(MatchLinks.call(signedCall, "00000000-0000-4000-8000-000000000001").isEmpty(),
+                "The room must match this learner’s accepted session");
+        System.out.println("Core checks passed for review scheduling, peer invites and scoped partner calls.");
     }
 
     private static void require(boolean condition, String message) {
